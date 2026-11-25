@@ -1,0 +1,12 @@
+.env
+*.exe
+*.log
+bin/
+tmp/
+.env.*
+!.env.example
+*.test
+*.out
+
+.vscode/
+.idea/

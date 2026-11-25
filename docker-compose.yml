@@ -1,0 +1,26 @@
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: go-postgres-db
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_USER: go_user
+      POSTGRES_PASSWORD: go_password
+      POSTGRES_DB: ${DB_NAME}
+
+    ports:
+      - "5435:5432"
+
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U go_user -d go_app_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
