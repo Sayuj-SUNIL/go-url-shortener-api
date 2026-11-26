@@ -10,6 +10,7 @@ import (
 
 	"go-API-hosting-project/internal/database"
 	"go-API-hosting-project/internal/middleware"
+	"go-API-hosting-project/internal/monitoring"
 	"go-API-hosting-project/internal/qr"
 	"go-API-hosting-project/internal/urlshortener"
 )
@@ -41,6 +42,16 @@ func main() {
 	service := urlshortener.NewService(repo)
 
 	handler := urlshortener.NewHandler(service)
+	metrics := middleware.NewMetrics()
+	promMetrics := monitoring.NewPrometheusMetrics(db)
+
+	// Initialise monitoring layers
+	monitoringRepo := monitoring.NewRepository(db)
+	monitoringHandler := monitoring.NewHandler(
+		monitoringRepo,
+		db,
+		metrics,
+	)
 
 	// Initialise QR code handler
 	qrService := qr.NewService()
@@ -63,6 +74,12 @@ func main() {
 	mux.HandleFunc("GET /{code}", handler.Redirect)
 	mux.HandleFunc("POST /api/v1/qr", qrHandler.Generate)
 	mux.HandleFunc("POST /api/v1/shorten/qr", combinedHandler.Generate)
+	mux.HandleFunc("GET /health", monitoringHandler.Health)
+	mux.HandleFunc("GET /api/v1/stats", monitoringHandler.Stats)
+	mux.HandleFunc("GET /api/v1/metrics", monitoringHandler.RequestMetrics)
+	mux.HandleFunc("GET /api/v1/metrics/database", monitoringHandler.DatabaseStats)
+	mux.HandleFunc("GET /api/v1/metrics/runtime", monitoringHandler.RuntimeStats)
+	mux.Handle("GET /metrics", promMetrics.Handler())
 
 	// Initialise rate limiter
 	limiter := middleware.NewRateLimiter(60, 1)
@@ -72,6 +89,8 @@ func main() {
 	app = limiter.Middleware(app)
 	app = middleware.Logger(app)
 	app = middleware.Recovery(app)
+	app = metrics.Middleware(app)
+	app = promMetrics.Middleware(app)
 
 	// Start HTTP server
 	// Get application port
