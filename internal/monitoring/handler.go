@@ -18,23 +18,39 @@ type Handler struct {
 	}
 	startedAt time.Time
 	metrics   *middleware.Metrics
+
+	// redisPing is nil when Redis is not configured.
+	redisPing func(context.Context) error
 }
 
+// NewHandler creates the monitoring handler. redisPing may be nil when
+// Redis is not configured.
 func NewHandler(repo *Repository, dbPinger interface {
 	PingContext(context.Context) error
 	Stats() sql.DBStats
-}, metrics *middleware.Metrics) *Handler {
+}, metrics *middleware.Metrics, redisPing func(context.Context) error) *Handler {
 	return &Handler{
 		repo:      repo,
 		dbPinger:  dbPinger,
 		startedAt: time.Now(),
 		metrics:   metrics,
+		redisPing: redisPing,
 	}
 }
 
 func (h *Handler) Health(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
+
+	// Redis is optional: the API falls back to Postgres without it, so a
+	// Redis outage is reported as "degraded" but never fails the check.
+	redisStatus := "disabled"
+	if h.redisPing != nil {
+		redisStatus = "connected"
+		if err := h.redisPing(ctx); err != nil {
+			redisStatus = "disconnected"
+		}
+	}
 
 	if err := h.dbPinger.PingContext(ctx); err != nil {
 		w.Header().Set("Content-Type", "application/json")
@@ -43,16 +59,23 @@ func (h *Handler) Health(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{
 			"status":          "unhealthy",
 			"database_status": "disconnected",
+			"redis_status":    redisStatus,
 		})
 		return
+	}
+
+	status := "healthy"
+	if redisStatus == "disconnected" {
+		status = "degraded"
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 
 	_ = json.NewEncoder(w).Encode(map[string]string{
-		"status":          "healthy",
+		"status":          status,
 		"database_status": "connected",
+		"redis_status":    redisStatus,
 	})
 }
 

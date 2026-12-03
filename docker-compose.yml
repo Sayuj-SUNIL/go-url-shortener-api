@@ -22,6 +22,35 @@ services:
       timeout: 5s
       retries: 5
 
+  redis:
+    image: redis:7-alpine
+    container_name: go-redis
+    restart: unless-stopped
+
+    # appendonly: persist buffered click counts across Redis restarts.
+    # allkeys-lru would evict pending clicks, so use volatile-lru: only keys
+    # with a TTL (cached URLs, rate-limit buckets) are evicted under pressure.
+    command:
+      - "redis-server"
+      - "--appendonly"
+      - "yes"
+      - "--maxmemory"
+      - "256mb"
+      - "--maxmemory-policy"
+      - "volatile-lru"
+
+    ports:
+      - "6379:6379"
+
+    volumes:
+      - redis_data:/data
+
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
   prometheus:
     image: prom/prometheus:latest
     container_name: go-prometheus
@@ -51,5 +80,6 @@ services:
     
 volumes:
   postgres_data:
+  redis_data:
   prometheus_data:
   grafana_data:

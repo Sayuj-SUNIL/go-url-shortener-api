@@ -99,11 +99,21 @@ func getClientIP(r *http.Request) string {
 }
 
 func (rl *RateLimiter) Middleware(next http.Handler) http.Handler {
+	return rateLimitMiddleware(next, func(_ *http.Request, ip string) (bool, int) {
+		return rl.Allow(ip)
+	})
+}
+
+// rateLimitMiddleware is shared by the in-memory and Redis limiters.
+func rateLimitMiddleware(
+	next http.Handler,
+	allow func(r *http.Request, clientIP string) (bool, int),
+) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 
 		clientIP := getClientIP(r)
 
-		allowed, retryAfter := rl.Allow(clientIP)
+		allowed, retryAfter := allow(r, clientIP)
 
 		if !allowed {
 			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))

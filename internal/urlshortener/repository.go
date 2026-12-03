@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -113,6 +114,79 @@ func (r *Repository) GetOriginalURL(
 	}
 
 	return originalURL, nil
+}
+
+// GetActiveURL returns the original URL and its expiry (nil if it never
+// expires), so the caller can cache it without outliving the expiry.
+func (r *Repository) GetActiveURL(
+	ctx context.Context,
+	shortCode string,
+) (string, *time.Time, error) {
+	query := `
+        SELECT original_url, expires_at
+        FROM short_urls
+        WHERE short_code = $1
+        AND is_active = TRUE
+        AND (expires_at IS NULL OR expires_at > NOW())
+    `
+
+	var (
+		originalURL string
+		expiresAt   sql.NullTime
+	)
+
+	err := r.db.QueryRowContext(ctx, query, shortCode).Scan(
+		&originalURL,
+		&expiresAt,
+	)
+
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil, ErrURLNotFound
+	}
+
+	if err != nil {
+		return "", nil, fmt.Errorf("get active URL: %w", err)
+	}
+
+	if expiresAt.Valid {
+		return originalURL, &expiresAt.Time, nil
+	}
+
+	return originalURL, nil, nil
+}
+
+// AddClicks adds buffered click counts to many short codes in one query.
+func (r *Repository) AddClicks(
+	ctx context.Context,
+	clicks map[string]int64,
+) error {
+	if len(clicks) == 0 {
+		return nil
+	}
+
+	codes := make([]string, 0, len(clicks))
+	counts := make([]int64, 0, len(clicks))
+	for code, n := range clicks {
+		codes = append(codes, code)
+		counts = append(counts, n)
+	}
+
+	query := `
+		UPDATE short_urls AS s
+		SET click_count = s.click_count + v.n
+		FROM (
+			SELECT
+				unnest($1::text[])   AS code,
+				unnest($2::bigint[]) AS n
+		) AS v
+		WHERE s.short_code = v.code
+	`
+
+	if _, err := r.db.ExecContext(ctx, query, codes, counts); err != nil {
+		return fmt.Errorf("add clicks: %w", err)
+	}
+
+	return nil
 }
 
 func (r *Repository) GetOriginalURLAndTrackClick(
